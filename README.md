@@ -110,7 +110,16 @@ Use `https://api.example.com/v1` as the base URL in an OpenAI-compatible SDK.
 
 Pull requests to `main` run Go checks, validate Compose and build the Docker image. Pushes to `main` or `v*` tags publish to `ghcr.io/<owner>/jetson-qwen-api`. Each image gets a commit tag. `main` also gets `latest` and a release gets its Git tag. The deploy job uses the published image digest.
 
-To enable automatic deployment, first provision the Linux gateway server using the setup above. Keep `compose.yaml`, `compose.deploy.yaml`, `Caddyfile`, and the server's own `.env` in the deployment directory. Start Caddy separately if it terminates HTTPS. The server's `UPSTREAM_URL` should point directly to the Jetson API.
+For a registry-based server install, copy `deploy/compose.yml` to `/opt/jetson-qwen-api/compose.yml` and copy `Caddyfile` beside it. In that server directory, create `config/`, `data/`, and `.env` using the setup above. Set these values in `.env`, substituting your actual Jetson origin:
+
+```dotenv
+GATEWAY_IMAGE=ghcr.io/mehrfarhadi/jetson-qwen-api:latest
+UPSTREAM_URL=http://192.168.1.50:11434
+```
+
+Once the image has been published and the deploy user can pull it, start both services with `docker compose -f compose.yml up -d`. If an existing proxy serves HTTPS, start just `gateway`. The server Compose file keeps SQLite in `./data` and Caddy's certificate data in a named volume.
+
+To enable automatic deployment, point the workflow at that server directory. It will update the gateway using the image digest produced by the build.
 
 Configure a GitHub `production` environment and set these Actions values:
 
@@ -124,4 +133,4 @@ Configure a GitHub `production` environment and set these Actions values:
 | Environment secret | `PORT` | SSH port. Defaults to `22` |
 | Environment secret | `SSH_KNOWN_HOSTS` | Verified SSH host key in OpenSSH known-hosts format |
 
-For a private GHCR image, log the deploy user into `ghcr.io` on the server with a credential that can read the package. The workflow uses that server-side login when pulling. The deployment user needs Docker Compose v2 and `curl`. The job recreates the gateway and checks `/healthz`, which verifies the Go service and SQLite. This SSH connection is for deploying to the gateway server. Inference traffic goes directly to the Jetson over HTTP(S).
+For a private GHCR image, log the deploy user into `ghcr.io` on the server with a credential that can read the package. The workflow uses that server-side login when pulling. The deployment user needs Docker Compose v2. The job recreates the gateway and checks `/healthz`, which verifies the Go service and SQLite. This SSH connection is for deploying to the gateway server. Inference traffic goes directly to the Jetson over HTTP(S).

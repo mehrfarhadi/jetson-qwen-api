@@ -1,0 +1,42 @@
+services:
+  gateway:
+    image: "${GATEWAY_IMAGE:?Set GATEWAY_IMAGE to the published gateway image}"
+    network_mode: host
+    restart: unless-stopped
+    user: "${GATEWAY_UID:-65532}:${GATEWAY_GID:-65532}"
+    environment:
+      UPSTREAM_URL: "${UPSTREAM_URL:?Set UPSTREAM_URL to the Jetson model API origin in .env}"
+      UPSTREAM_KEY_FILE: "${UPSTREAM_KEY_FILE:-}"
+      PUBLIC_URL: "https://${API_DOMAIN:?Set API_DOMAIN in .env}"
+      ADMIN_USERNAME: "${ADMIN_USERNAME:-admin}"
+      ADMIN_PASSWORD_FILE: "${ADMIN_PASSWORD_FILE:-/config/admin-password}"
+      MAX_CONCURRENT: "${MAX_CONCURRENT:-1}"
+    volumes:
+      - ./config:/config:ro
+      - ./data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-Y", "off", "-q", "-O", "/dev/null", "http://127.0.0.1:18081/healthz"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+      start_period: 15s
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+  caddy:
+    image: caddy:2-alpine
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      API_DOMAIN: "${API_DOMAIN:?Set API_DOMAIN in .env}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  caddy-data:
+  caddy-config:

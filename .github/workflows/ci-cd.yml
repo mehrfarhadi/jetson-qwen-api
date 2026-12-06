@@ -21,7 +21,7 @@ jobs:
       - run: go vet ./...
       - run: go test ./...
       - name: Validate deployment Compose config
-        run: docker compose -f compose.yaml -f compose.deploy.yaml config --quiet
+        run: docker compose -f deploy/compose.yml config --quiet
         env:
           API_DOMAIN: api.example.com
           UPSTREAM_URL: http://10.8.0.2:8000
@@ -90,7 +90,6 @@ jobs:
           DEPLOY_USER: ${{ secrets.USER }}
           DEPLOY_KEY: ${{ secrets.KEY }}
           DEPLOY_PORT: ${{ secrets.PORT }}
-          DEPLOY_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
           DEPLOY_PATH: ${{ vars.DEPLOY_PATH }}
           GATEWAY_IMAGE: ${{ needs.publish.outputs.image }}
         run: |
@@ -103,7 +102,6 @@ jobs:
           [[ "$DEPLOY_PATH" =~ ^/[A-Za-z0-9_./-]+$ ]]
           [[ "$GATEWAY_IMAGE" =~ ^ghcr\.io/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$ ]]
           : "${DEPLOY_KEY:?Configure the KEY secret}"
-          : "${DEPLOY_KNOWN_HOSTS:?Configure the SSH_KNOWN_HOSTS secret}"
 
           umask 077
           ssh_dir=$(mktemp -d)
@@ -119,23 +117,14 @@ jobs:
           cd "$1"
           export GATEWAY_IMAGE="$2"
 
-          compose() { docker compose -f compose.yaml -f compose.deploy.yaml "$@"; }
+          compose() { docker compose -f compose.yml "$@"; }
 
           compose config --quiet
           compose pull gateway
-          compose up -d --no-deps --force-recreate --no-build --pull never gateway
-
-          attempt=0
-          while [ "$attempt" -lt 30 ]; do
-            if curl --noproxy '*' -fsS --max-time 2 http://127.0.0.1:18081/healthz >/dev/null; then
-              compose ps gateway
-              exit 0
-            fi
-            attempt=$((attempt + 1))
-            sleep 2
-          done
-
-          compose ps --all gateway
-          compose logs --tail=80 gateway
-          exit 1
+          if ! compose up -d --no-deps --force-recreate --no-build --pull never --wait --wait-timeout 90 gateway; then
+            compose ps --all gateway
+            compose logs --tail=80 gateway
+            exit 1
+          fi
+          compose ps gateway
           DEPLOY
