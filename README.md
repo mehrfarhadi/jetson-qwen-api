@@ -131,6 +131,8 @@ Configure a GitHub `production` environment and set these Actions values:
 | Environment secret | `USER` | SSH user with Docker access |
 | Environment secret | `KEY` | SSH private key for the deployment account |
 | Environment secret | `PORT` | SSH port. Defaults to `22` |
-| Environment secret | `SSH_KNOWN_HOSTS` | Verified SSH host key in OpenSSH known-hosts format |
+| Environment secret | `SSH_FINGERPRINT` | Verified SHA256 fingerprint of the gateway server's SSH host key |
+
+On the gateway server, run `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub -E sha256` for its Ed25519 host key and copy the `SHA256:…` value into `SSH_FINGERPRINT`.
 
 For a private GHCR image, log the deploy user into `ghcr.io` on the server with a credential that can read the package. The workflow uses that server-side login when pulling. The deployment user needs Docker Compose v2. The job recreates the gateway and checks `/healthz`, which verifies the Go service and SQLite. This SSH connection is for deploying to the gateway server. Inference traffic goes directly to the Jetson over HTTP(S).

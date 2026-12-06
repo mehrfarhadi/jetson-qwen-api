@@ -83,48 +83,42 @@ jobs:
       group: jetson-gateway-production
       cancel-in-progress: false
     steps:
-      - name: Deploy published image over SSH
+      - name: Verify SSH host fingerprint is configured
         shell: bash
         env:
-          DEPLOY_HOST: ${{ secrets.HOST }}
-          DEPLOY_USER: ${{ secrets.USER }}
-          DEPLOY_KEY: ${{ secrets.KEY }}
-          DEPLOY_PORT: ${{ secrets.PORT }}
-          DEPLOY_PATH: ${{ vars.DEPLOY_PATH }}
-          GATEWAY_IMAGE: ${{ needs.publish.outputs.image }}
+          SSH_FINGERPRINT: ${{ secrets.SSH_FINGERPRINT }}
         run: |
-          set -euo pipefail
-          DEPLOY_PORT="${DEPLOY_PORT:-22}"
-          DEPLOY_PATH="${DEPLOY_PATH:-/opt/jetson-qwen-api}"
-          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]]
-          [[ "$DEPLOY_USER" =~ ^[A-Za-z_][A-Za-z0-9_-]*$ ]]
-          [[ "$DEPLOY_PORT" =~ ^[0-9]{1,5}$ ]]
-          [[ "$DEPLOY_PATH" =~ ^/[A-Za-z0-9_./-]+$ ]]
-          [[ "$GATEWAY_IMAGE" =~ ^ghcr\.io/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$ ]]
-          : "${DEPLOY_KEY:?Configure the KEY secret}"
-
-          umask 077
-          ssh_dir=$(mktemp -d)
-          trap 'rm -rf "$ssh_dir"' EXIT
-          printf '%s\n' "$DEPLOY_KEY" > "$ssh_dir/key"
-          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
-
-          ssh -T -p "$DEPLOY_PORT" -l "$DEPLOY_USER" -i "$ssh_dir/key" \
-            -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 \
-            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/known_hosts" \
-            "$DEPLOY_HOST" "sh -s -- '$DEPLOY_PATH' '$GATEWAY_IMAGE'" <<'DEPLOY'
-          set -eu
-          cd "$1"
-          export GATEWAY_IMAGE="$2"
-
-          compose() { docker compose -f compose.yml "$@"; }
-
-          compose config --quiet
-          compose pull gateway
-          if ! compose up -d --no-deps --force-recreate --no-build --pull never --wait --wait-timeout 90 gateway; then
-            compose ps --all gateway
-            compose logs --tail=80 gateway
+          if [[ ! "$SSH_FINGERPRINT" =~ ^SHA256:[A-Za-z0-9+/]{43}$ ]]; then
+            echo "Configure SSH_FINGERPRINT with the server's SHA256 SSH host-key fingerprint." >&2
             exit 1
           fi
-          compose ps gateway
-          DEPLOY
+
+      - name: Deploy published image over SSH
+        uses: appleboy/ssh-action@master
+        env:
+          DEPLOY_PATH: ${{ vars.DEPLOY_PATH }}
+          GATEWAY_IMAGE: ${{ needs.publish.outputs.image }}
+        with:
+          host: ${{ secrets.HOST }}
+          username: ${{ secrets.USER }}
+          key: ${{ secrets.KEY }}
+          port: ${{ secrets.PORT || '22' }}
+          fingerprint: ${{ secrets.SSH_FINGERPRINT }}
+          envs: DEPLOY_PATH,GATEWAY_IMAGE
+          script: |
+            set -eu
+            DEPLOY_PATH="${DEPLOY_PATH:-/opt/jetson-qwen-api}"
+            : "${GATEWAY_IMAGE:?Missing published image digest}"
+            cd "$DEPLOY_PATH"
+            export GATEWAY_IMAGE
+
+            compose() { docker compose -f compose.yml "$@"; }
+
+            compose config --quiet
+            compose pull gateway
+            if ! compose up -d --no-deps --force-recreate --no-build --pull never --wait --wait-timeout 90 gateway; then
+              compose ps --all gateway
+              compose logs --tail=80 gateway
+              exit 1
+            fi
+            compose ps gateway
