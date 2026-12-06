@@ -75,7 +75,6 @@ jobs:
           tags: ${{ steps.image.outputs.tags }}
 
   deploy:
-    if: github.event_name == 'push' && vars.DEPLOY_ENABLED == 'true'
     needs: publish
     runs-on: ubuntu-latest
     environment: production
