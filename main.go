@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -29,31 +28,7 @@ func apiError(w http.ResponseWriter, status int, message string) {
 	}})
 }
 
-func loadKeys(path string) (map[[sha256.Size]byte]bool, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	keys := make(map[[sha256.Size]byte]bool)
-	for i, line := range strings.Split(string(data), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		fields := strings.Fields(line)
-		if len(fields) != 2 {
-			return nil, fmt.Errorf("invalid key entry on line %d", i+1)
-		}
-		digest, err := hex.DecodeString(fields[1])
-		if err != nil || len(digest) != sha256.Size {
-			return nil, fmt.Errorf("invalid key digest on line %d", i+1)
-		}
-		keys[[sha256.Size]byte(digest)] = true
-	}
-	return keys, nil
-}
-
-func gateway(upstream *url.URL, upstreamKey string, keys map[[sha256.Size]byte]bool, parallel int) http.Handler {
+func inference(upstream *url.URL, upstreamKey string, parallel int) http.Handler {
 	slots := make(chan struct{}, parallel)
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
@@ -77,6 +52,7 @@ func gateway(upstream *url.URL, upstreamKey string, keys map[[sha256.Size]byte]b
 				return errors.New("upstream returned a redirect")
 			}
 			response.Header.Del("Set-Cookie")
+			response.Header.Set("Cache-Control", "no-store")
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
@@ -91,17 +67,6 @@ func gateway(upstream *url.URL, upstreamKey string, keys map[[sha256.Size]byte]b
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		if r.URL.Path == "/healthz" && r.Method == http.MethodGet {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		authorization := strings.Fields(r.Header.Get("Authorization"))
-		if len(authorization) != 2 || !strings.EqualFold(authorization[0], "Bearer") ||
-			!keys[sha256.Sum256([]byte(authorization[1]))] {
-			w.Header().Set("WWW-Authenticate", "Bearer")
-			apiError(w, http.StatusUnauthorized, "Missing or invalid API key")
-			return
-		}
 
 		select {
 		case slots <- struct{}{}:
@@ -154,12 +119,11 @@ func env(name, fallback string) string {
 
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "generate-key" {
-		var random [32]byte
-		if _, err := rand.Read(random[:]); err != nil {
+		key, hash, err := token("jet_")
+		if err != nil {
 			log.Fatal(err)
 		}
-		key := "jet_" + hex.EncodeToString(random[:])
-		fmt.Printf("API key: %s\nSHA-256: %x\n", key, sha256.Sum256([]byte(key)))
+		fmt.Printf("API key: %s\nSHA-256: %x\n", key, hash)
 		return
 	}
 
@@ -169,9 +133,30 @@ func main() {
 		(upstream.Path != "" && upstream.Path != "/") || upstream.Fragment != "" {
 		log.Fatal("UPSTREAM_URL must be an HTTP(S) origin without a path or credentials")
 	}
-	keys, err := loadKeys(env("KEY_FILE", "/config/keys.txt"))
+	db, err := openStore(env("DATABASE_PATH", "/data/service.sqlite"))
 	if err != nil {
 		log.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.bootstrap(env("ADMIN_USERNAME", "admin"), os.Getenv("ADMIN_PASSWORD_FILE")); err != nil {
+		log.Fatal(err)
+	}
+	if len(os.Args) > 1 {
+		if len(os.Args) != 5 || os.Args[1] != "import-key" {
+			log.Fatal("usage: gateway import-key USER LABEL SHA256")
+		}
+		hash, err := hex.DecodeString(os.Args[4])
+		if err != nil || len(hash) != sha256.Size {
+			log.Fatal("invalid SHA-256 digest")
+		}
+		err = db.change("operator", "Imported legacy key for "+os.Args[2],
+			"INSERT INTO keys(user_id,label,prefix,digest) SELECT id,?,'legacy',? FROM users WHERE name=? AND active=1",
+			os.Args[3], hash, os.Args[2])
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println("Legacy key imported")
+		return
 	}
 
 	var upstreamKey string
@@ -190,13 +175,13 @@ func main() {
 
 	server := &http.Server{
 		Addr:              env("LISTEN_ADDR", "127.0.0.1:18081"),
-		Handler:           gateway(upstream, upstreamKey, keys, parallel),
+		Handler:           serviceRoutes(db, inference(upstream, upstreamKey, parallel), os.Getenv("PUBLIC_URL")),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       20 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		WriteTimeout:      11 * time.Minute,
 		MaxHeaderBytes:    16 << 10,
 	}
-	log.Printf("Listening on %s with %d API keys", server.Addr, len(keys))
+	log.Printf("Listening on %s", server.Addr)
 	log.Fatal(server.ListenAndServe())
 }

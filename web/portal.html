@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Jetson Gateway</title>
+  <link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="top-inner">
+    <a class="brand" href="/">Jetson Gateway</a>
+    {{if .User.ID}}
+    <div class="identity"><span>{{.User.Name}} · {{.User.Role}}</span><form action="/logout" method="post"><button class="secondary">Sign out</button></form></div>
+    {{end}}
+  </div>
+</header>
+
+{{if or (eq .View "login") (eq .View "invite")}}
+<main class="auth card">
+  {{if eq .View "login"}}
+  <h1>Sign in</h1>
+  {{if .Error}}<p role="alert" class="error">{{.Error}}</p>{{end}}
+  <form method="post" action="/login">
+    <label>Username <input name="username" autocomplete="username" required autofocus maxlength="32"></label>
+    <label>Password <input type="password" name="password" autocomplete="current-password" required maxlength="72"></label>
+    <button>Sign in</button>
+  </form>
+  {{else}}
+  <h1>Set your password</h1>
+  {{if .Error}}<p role="alert" class="error">{{.Error}}</p>{{end}}
+  <form method="post" action="/invite">
+    <input type="hidden" name="token" value="{{.Invite}}">
+    <label>New password <input type="password" name="password" autocomplete="new-password" required minlength="12" maxlength="72"></label>
+    <button>Save password</button>
+  </form>
+  {{end}}
+</main>
+{{else if eq .View "admin"}}
+<main class="layout">
+  <div class="heading"><h1>Administration</h1><nav aria-label="Administration"><a href="#accounts">Accounts</a><a href="#keys">API keys</a><a href="#activity">Activity</a></nav></div>
+  {{if .Error}}<p role="alert" class="error">{{.Error}}</p>{{end}}
+  {{if .Secret}}<section class="secret card" aria-label="New credential">
+    <h2>{{.SecretLabel}}</h2>
+    <p>Copy this now and share it privately. It is shown only once.</p>
+    {{if .Invite}}<a href="{{.Invite}}">{{.Secret}}</a>{{else}}<code>{{.Secret}}</code>{{end}}
+  </section>{{end}}
+  <div class="grid">
+    <section class="card">
+      <h2>Create a user</h2>
+      <form method="post" action="/admin">
+        <input type="hidden" name="action" value="create">
+        <label>Username <input name="username" required pattern="[a-z0-9][a-z0-9_\-]{2,31}" maxlength="32" placeholder="alice"></label>
+        <label>Requests per minute <input name="rpm" type="number" value="30" min="1" max="10000" required></label>
+        <button>Create user</button>
+      </form>
+    </section>
+    <section class="card">
+      <h2>Issue an API key</h2>
+      <form method="post" action="/admin">
+        <input type="hidden" name="action" value="issue">
+        <label>Account <select name="id" required>{{range .Accounts}}{{if .Active}}<option value="{{.ID}}">{{.Name}}</option>{{end}}{{end}}</select></label>
+        <label>Key label <input name="label" required maxlength="64" placeholder="Production client"></label>
+        <button>Issue key</button>
+      </form>
+    </section>
+  </div>
+  <section class="card" id="accounts">
+    <h2>Accounts</h2>
+    <div class="scroll"><table>
+      <thead><tr><th>Username</th><th>Status</th><th>Request limit</th><th>Requests</th><th>Cache hits</th><th>Failures</th><th>Actions</th></tr></thead>
+      <tbody>{{range .Accounts}}<tr>
+        <td><strong>{{.Name}}</strong><span class="sub">{{.Role}}</span></td>
+        <td>{{if .Active}}<span class="status active">Active</span>{{else}}<span class="status">Disabled</span>{{end}}</td>
+        <td><form class="rowform" method="post" action="/admin"><input type="hidden" name="action" value="limit"><input type="hidden" name="id" value="{{.ID}}"><input aria-label="Requests per minute for {{.Name}}" type="number" name="rpm" min="1" max="10000" value="{{.RPM}}" required><button class="secondary">Save</button></form></td>
+        <td>{{.Requests}}</td><td>{{.Hits}}</td><td>{{.Failures}}</td>
+        <td>{{if eq .Role "user"}}<div class="rowform">
+          {{if .Active}}<form method="post" action="/admin"><input type="hidden" name="id" value="{{.ID}}"><button name="action" value="reset" class="secondary">Reset setup link</button></form>{{end}}
+          <form method="post" action="/admin"><input type="hidden" name="id" value="{{.ID}}">{{if .Active}}<button name="action" value="disable" class="secondary danger">Disable</button>{{else}}<button name="action" value="enable" class="secondary">Enable</button>{{end}}</form>
+        </div>{{end}}</td>
+      </tr>{{end}}</tbody>
+    </table></div>
+  </section>
+  <section class="card" id="keys">
+    <h2>API keys</h2>
+    {{if .Keys}}<div class="scroll"><table><thead><tr><th>Label</th><th>Account</th><th>Prefix</th><th>Status</th><th>Action</th></tr></thead>
+    <tbody>{{range .Keys}}<tr>
+      <td>{{.Label}}</td><td>{{.Owner}}</td><td><code>{{.Prefix}}</code></td><td>{{if .Revoked}}Revoked{{else}}Active{{end}}</td>
+      <td>{{if not .Revoked}}<form method="post" action="/admin"><input type="hidden" name="id" value="{{.ID}}"><button name="action" value="revoke" class="secondary danger">Revoke</button></form>{{end}}</td>
+    </tr>{{end}}</tbody></table></div>{{else}}<p class="muted">No API keys have been issued.</p>{{end}}
+  </section>
+  <section class="card" id="activity">
+    <h2>Recent activity</h2>
+    {{if .Events}}<div class="scroll"><table><thead><tr><th>Time (UTC)</th><th>Administrator</th><th>Action</th></tr></thead>
+    <tbody>{{range .Events}}<tr><td>{{.Time}}</td><td>{{.Actor}}</td><td>{{.Action}}</td></tr>{{end}}</tbody></table></div>{{else}}<p class="muted">No administrative activity yet.</p>{{end}}
+  </section>
+</main>
+{{else}}
+<main class="layout">
+  <h1>Your API access</h1>
+  <section class="card">
+    <h2>Connection</h2>
+    <p>Use this base URL with your OpenAI-compatible client and the API key issued by your administrator.</p>
+    <code>{{.APIURL}}</code>
+  </section>
+  <div class="metrics">
+   <section class="card"><h2>Request limit</h2><strong>{{.User.RPM}}</strong><span> per minute</span></section>
+   <section class="card"><h2>Requests</h2><strong>{{.User.Requests}}</strong></section>
+   <section class="card"><h2>Cache hits</h2><strong>{{.User.Hits}}</strong></section>
+   <section class="card"><h2>Failed requests</h2><strong>{{.User.Failures}}</strong></section>
+  </div>
+  <section class="card">
+    <h2>Your API keys</h2>
+    {{if .Keys}}<div class="scroll"><table><thead><tr><th>Label</th><th>Prefix</th><th>Status</th></tr></thead>
+    <tbody>{{range .Keys}}<tr><td>{{.Label}}</td><td><code>{{.Prefix}}</code></td><td>{{if .Revoked}}Revoked{{else}}Active{{end}}</td></tr>{{end}}</tbody></table></div>
+    {{else}}<p class="muted">Ask your administrator to issue an API key.</p>{{end}}
+  </section>
+</main>
+{{end}}
+</body>
+</html>

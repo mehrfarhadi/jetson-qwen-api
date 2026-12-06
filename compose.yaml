@@ -7,10 +7,16 @@ services:
     environment:
       UPSTREAM_URL: "${UPSTREAM_URL:-http://127.0.0.1:18080}"
       UPSTREAM_KEY_FILE: "${UPSTREAM_KEY_FILE:-}"
+      PUBLIC_URL: "https://${API_DOMAIN:?Set API_DOMAIN in .env}"
+      ADMIN_USERNAME: "${ADMIN_USERNAME:-admin}"
+      ADMIN_PASSWORD_FILE: "${ADMIN_PASSWORD_FILE:-/config/admin-password}"
       MAX_CONCURRENT: "${MAX_CONCURRENT:-1}"
     volumes:
       - ./config:/config:ro
+      - ./data:/data
     read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
 

@@ -1,4 +1,7 @@
 *
 !go.mod
-!main.go
+!go.sum
+!*.go
+!web/
+!web/**
 !Dockerfile

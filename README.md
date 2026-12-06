@@ -1,12 +1,19 @@
-# Jetson Qwen API gateway
+# Jetson Qwen API service
 
-The public Linux server runs Caddy and the Go gateway in Docker. A host OpenSSH service forwards a private loopback port to the model HTTP server on the Jetson. Clients use an OpenAI-compatible base URL and their own Bearer key.
+Run a managed OpenAI-compatible inference service for your Jetson behind your own HTTPS domain.
 
 ```text
-Client → HTTPS / Caddy → Go gateway :18081 → SSH tunnel :18080 → Jetson model API
+Browser or API client → Caddy → Go service → SSH tunnel → Jetson model API
+                                  │
+                                  ├── SQLite accounts, sessions, keys, usage and audit
+                                  └── Bounded response cache and inference concurrency
 ```
 
-The example requires Linux Docker Engine with host networking, Docker Compose v2, OpenSSH, and systemd for automatic tunnel startup. The model runner must implement `GET /v1/models` and `POST /v1/chat/completions`. The gateway passes supported chat options through to the runner.
+- **Administrators** create users, generate one-time setup links, issue and revoke API keys, set request limits, disable accounts and review activity.
+- **Users** set their own passwords using setup links and view their key prefixes, request limits and usage. Administrators share each full API key through a private channel. The service shows the key only on issuance and stores its SHA-256 digest.
+- The API supports `GET /v1/models` and `POST /v1/chat/completions`, including streaming. The Jetson runner must expose these OpenAI-compatible endpoints.
+
+The deployment targets a single Linux server running Docker Engine with host networking, Docker Compose v2, OpenSSH and systemd. The Go and tunnel ports stay on loopback. Caddy manages HTTPS on ports 80 and 443.
 
 ## 1. Connect the public server to the Jetson
 
@@ -48,37 +55,53 @@ sudo systemctl enable --now jetson-tunnel.service
 sudo journalctl -u jetson-tunnel.service -n 25
 ```
 
-## 2. Configure HTTPS and issue a key
+## 2. Configure HTTPS and bootstrap the service
 
-Point your API hostname's DNS at the public server. Allow inbound TCP ports 80 and 443 for Caddy and certificate issuance. If you already have a reverse proxy on those ports, use it for HTTPS and start only the `gateway` Compose service. Its local address is `127.0.0.1:18081`. The tunnel port is also loopback-only.
+Point your API hostname's DNS at the server and allow inbound TCP ports 80 and 443. If an existing proxy owns those ports, configure it to preserve the external Host header and proxy to `127.0.0.1:18081`. Then run only the `gateway` Compose service.
 
-Run these commands from this project directory on that server as your Docker-enabled account.
+Run these commands from the project directory under your Docker-enabled deployment account. On an existing installation, keep your current `.env` and add or update the values shown below.
 
 ```bash
 umask 077
-mkdir -p config
-touch config/keys.txt
-printf 'API_DOMAIN=api.example.com\nGATEWAY_UID=%s\nGATEWAY_GID=%s\n' \
+mkdir -p config data
+chmod 700 config data
+
+# First deployment only. Substitute your actual domain.
+printf 'API_DOMAIN=api.example.com
+GATEWAY_UID=%s
+GATEWAY_GID=%s
+' \
   "$(id -u)" "$(id -g)" > .env
+
+# Enter a strong administrator password of 12–72 bytes.
+read -rsp 'Initial admin password: ' admin_password
+printf '
+'
+printf '%s
+' "$admin_password" > config/admin-password
+unset admin_password
+
+docker compose up -d --build
+docker compose logs gateway
 ```
 
-Edit `.env` and replace `api.example.com` with your hostname. The UID/GID settings let standard Linux Docker Engine read your private configuration. With user namespace remapping or rootless Docker, ensure the mapped container user can read the mounted directory and that the container can reach host loopback. Standard Linux Docker Engine is the deployment target.
+The initial username is `admin`. Set `ADMIN_USERNAME` in `.env` before first startup to use another username. Once the login works, remove the bootstrap password file. Subsequent startups load the administrator account from SQLite. The credentials in `config/` and the database in `data/` are ignored by Git.
+
+Open `https://api.example.com/admin` and sign in. Use **Create a user** to generate a single-use, 48-hour password setup link. Then select that account in **Issue an API key**. Give the user the setup link and their API key privately. The user dashboard is available at the same domain after sign-in.
+
+Revoking a key immediately blocks future requests made with it. Disabling an account blocks its keys and invalidates its browser sessions. Resetting a setup link invalidates existing browser sessions and leaves API keys under the administrator's separate control. Requests already in flight can finish.
+
+## 3. Upgrade from the file-based gateway
+
+Keep the existing tunnel and upstream configuration. Create the data directory and bootstrap the administrator as above. Provision the corresponding accounts in the admin panel and import any existing key digest into its owner's account. Back up the existing file before retiring it.
 
 ```bash
-docker compose build gateway
-docker compose run --rm --no-deps gateway generate-key
+docker compose exec gateway /gateway import-key alice legacy-sdk PRINTED_SHA256_DIGEST
 ```
 
-Copy the printed digest into `config/keys.txt` as one entry per line in the form `alice PRINTED_SHA256_DIGEST`. Give the matching plaintext key only to Alice via a private channel. Repeat for each person. To revoke a key, remove its line. Reload changed keys with `docker compose restart gateway`. The gateway starts with zero authorized callers if the file is empty.
+Existing clients can continue to use their original plaintext keys after their digest is imported. A previously imported digest cannot be imported again, including after revocation.
 
-```bash
-docker compose up -d
-docker compose logs -f gateway caddy
-```
-
-`MAX_CONCURRENT` in `.env` controls simultaneous requests across all keys and defaults to 1. Busy requests receive HTTP 429. After changing environment variables, run `docker compose up -d` to recreate affected services.
-
-## 3. Call the API
+## 4. Call the API
 
 Set `JETSON_API_KEY` in the client environment using the issued key. Replace the host and model ID with your values.
 
@@ -97,4 +120,19 @@ curl -fsSN https://api.example.com/v1/chat/completions \
   }'
 ```
 
-For OpenAI-compatible SDKs, use `https://api.example.com/v1` as the base URL. Omit `stream` for a single JSON response. A missing or revoked key produces HTTP 401, a busy gateway produces 429, and an unavailable upstream produces 502. `GET /healthz` checks the gateway process. Use an authenticated call to `/v1/models` to test the full inference path.
+Use `https://api.example.com/v1` as the base URL in an OpenAI-compatible SDK.
+
+## Caching and load protection
+
+- Model lists are cached per account for 30 seconds. Non-streaming chat can opt into a five-minute exact-request cache by sending `X-Cache-Mode: allow`. The match includes the raw JSON body, account and relevant content headers. Use this flag when reusing the previous completion is acceptable.
+- Simultaneous identical cacheable calls for the same account wait on one upstream request when that request returns cacheable JSON. Streaming, errors, and responses over 1 MiB bypass cache storage. Responses expose `X-Cache: HIT`, `MISS`, or `BYPASS`.
+- The cache stays in memory and evicts least-recently-used entries at 512 entries or 32 MiB of response bodies. It starts empty after a restart. Separate accounts have separate entries.
+- All admitted API requests, including cache hits, count toward the owner's per-minute limit. `MAX_CONCURRENT` in `.env` caps simultaneous upstream calls across all accounts and defaults to 1. The service returns HTTP 429 with `Retry-After` when either limit is reached.
+- The dashboard reports admitted requests, cache hits and failed admitted requests. Audit events record account and key management changes. Prompts and plaintext keys are excluded from SQLite and service logs.
+
+## Operations
+
+- `GET /healthz` checks the HTTP process and SQLite. An authenticated `GET /v1/models` can return a cached result for up to 30 seconds. Check the Jetson directly through the tunnel for live upstream health.
+- Keep one active gateway instance per SQLite database. Use the SQLite backup API or stop the gateway before copying `data/` to make a consistent backup. Treat backups as private account data.
+- Browser sessions require HTTPS. The default configuration uses Caddy to terminate TLS. Host networking and volume mappings assume standard Linux Docker Engine. With user namespace remapping or rootless Docker, verify host loopback access and mapped data directory permissions.
+- Run `go test ./...` with Go 1.26 or later to verify the service with a mock model upstream.
