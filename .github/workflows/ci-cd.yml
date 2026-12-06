@@ -84,7 +84,9 @@ jobs:
     steps:
       - name: Verify SSH host fingerprint is configured
         shell: bash
-
+        env:
+          SSH_FINGERPRINT: ${{ secrets.SSH_FINGERPRINT }}
+        run: 
       - name: Deploy published image over SSH
         uses: appleboy/ssh-action@master
         env:
