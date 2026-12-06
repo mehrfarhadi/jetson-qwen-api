@@ -1,0 +1,5 @@
+{$API_DOMAIN} {
+    reverse_proxy 127.0.0.1:18081 {
+        stream_close_delay 5m
+    }
+}
