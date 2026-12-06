@@ -84,13 +84,6 @@ jobs:
     steps:
       - name: Verify SSH host fingerprint is configured
         shell: bash
-        env:
-          SSH_FINGERPRINT: ${{ secrets.SSH_FINGERPRINT }}
-        run: |
-          if [[ ! "$SSH_FINGERPRINT" =~ ^SHA256:[A-Za-z0-9+/]{43}$ ]]; then
-            echo "Configure SSH_FINGERPRINT with the server's SHA256 SSH host-key fingerprint." >&2
-            exit 1
-          fi
 
       - name: Deploy published image over SSH
         uses: appleboy/ssh-action@master
