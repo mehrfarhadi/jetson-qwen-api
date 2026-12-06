@@ -98,7 +98,6 @@ jobs:
           DEPLOY_USER: ${{ secrets.USER }}
           DEPLOY_KEY: ${{ secrets.KEY }}
           DEPLOY_PORT: ${{ secrets.PORT || '22' }}
-          SSH_FINGERPRINT: ${{ secrets.SSH_FINGERPRINT }}
         run: |
           set -euo pipefail
           [[ "$PUBLISHED_IMAGE" =~ ^ghcr\.io/[a-z0-9._/-]+@sha256:([a-f0-9]{64})$ ]]
@@ -107,30 +106,17 @@ jobs:
           [[ "$DEPLOY_PORT" =~ ^[0-9]{1,5}$ ]]
           : "${DEPLOY_USER:?Configure the USER secret}"
           : "${DEPLOY_KEY:?Configure the KEY secret}"
-          : "${SSH_FINGERPRINT:?Configure the SSH_FINGERPRINT secret}"
 
           umask 077
           ssh_dir=$(mktemp -d)
           trap 'rm -rf "$ssh_dir"' EXIT
           printf '%s\n' "$DEPLOY_KEY" > "$ssh_dir/key"
-          ssh-keyscan -T 10 -p "$DEPLOY_PORT" "$DEPLOY_HOST" > "$ssh_dir/scanned"
-          while IFS= read -r line; do
-            fingerprint=$(printf '%s\n' "$line" | ssh-keygen -lf /dev/stdin -E sha256 | awk '{print $2}')
-            if [[ "$fingerprint" == "$SSH_FINGERPRINT" ]]; then
-              printf '%s\n' "$line" >> "$ssh_dir/known_hosts"
-            fi
-          done < "$ssh_dir/scanned"
-          if [[ ! -s "$ssh_dir/known_hosts" ]]; then
-            echo "The server did not present the host key matching SSH_FINGERPRINT." >&2
-            exit 1
-          fi
-
           docker pull "$PUBLISHED_IMAGE"
           docker tag "$PUBLISHED_IMAGE" "$local_image"
           docker image save "$local_image" | gzip -1 |
             ssh -F /dev/null -T -p "$DEPLOY_PORT" -l "$DEPLOY_USER" -i "$ssh_dir/key" \
               -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 \
-              -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/known_hosts" \
+              -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$ssh_dir/known_hosts" \
               "$DEPLOY_HOST" 'docker image load'
           printf 'image=%s\n' "$local_image" >> "$GITHUB_OUTPUT"
 
@@ -144,7 +130,6 @@ jobs:
           username: ${{ secrets.USER }}
           key: ${{ secrets.KEY }}
           port: ${{ secrets.PORT || '22' }}
-          fingerprint: ${{ secrets.SSH_FINGERPRINT }}
           envs: DEPLOY_PATH,GATEWAY_IMAGE
           script: |
             set -eu

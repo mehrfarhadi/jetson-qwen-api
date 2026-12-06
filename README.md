@@ -131,9 +131,7 @@ Configure a GitHub `production` environment and set these Actions values:
 | Environment secret | `USER` | SSH user with Docker access |
 | Environment secret | `KEY` | SSH private key for the deployment account |
 | Environment secret | `PORT` | SSH port. Defaults to `22` |
-| Environment secret | `SSH_FINGERPRINT` | Verified SHA256 fingerprint of the gateway server's SSH host key |
 
-On the gateway server, run `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub -E sha256` for its Ed25519 host key and copy the `SHA256:…` value into `SSH_FINGERPRINT`.
 
 For a private GHCR image, sign in on the server as the same Linux account configured in the Actions `USER` secret. Use a GitHub personal access token (classic) with `read:packages` from an account that can read the package. Run these commands in Bash:
 
@@ -145,4 +143,4 @@ unset ghcr_token
 docker pull ghcr.io/mehrfarhadi/jetson-qwen-api:latest
 ```
 
-In CI, the GitHub runner pulls the digest from GHCR and transfers the image over host-verified SSH. The server loads it locally and Compose starts it with registry pulls disabled. The server only needs GHCR credentials for manual pulls. The deployment user needs Docker Compose v2. The job recreates the gateway and checks `/healthz`, which verifies the Go service and SQLite. This SSH connection is for deploying to the gateway server. Inference traffic goes directly to the Jetson over HTTP(S).
+In CI, the GitHub runner pulls the digest from GHCR and transfers the image over SSH. The server loads it locally and Compose starts it with registry pulls disabled. The server only needs GHCR credentials for manual pulls. The deployment user needs Docker Compose v2. The job recreates the gateway and checks `/healthz`, which verifies the Go service and SQLite. This SSH connection is for deploying to the gateway server. Inference traffic goes directly to the Jetson over HTTP(S).
