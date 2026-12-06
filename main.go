@@ -127,12 +127,6 @@ func main() {
 		return
 	}
 
-	upstream, err := url.Parse(env("UPSTREAM_URL", "http://127.0.0.1:18080"))
-	if err != nil || (upstream.Scheme != "http" && upstream.Scheme != "https") ||
-		upstream.Hostname() == "" || upstream.User != nil || upstream.RawQuery != "" ||
-		(upstream.Path != "" && upstream.Path != "/") || upstream.Fragment != "" {
-		log.Fatal("UPSTREAM_URL must be an HTTP(S) origin without a path or credentials")
-	}
 	db, err := openStore(env("DATABASE_PATH", "/data/service.sqlite"))
 	if err != nil {
 		log.Fatal(err)
@@ -157,6 +151,13 @@ func main() {
 		}
 		fmt.Println("Legacy key imported")
 		return
+	}
+
+	upstream, err := url.Parse(os.Getenv("UPSTREAM_URL"))
+	if err != nil || (upstream.Scheme != "http" && upstream.Scheme != "https") ||
+		upstream.Hostname() == "" || upstream.User != nil || upstream.RawQuery != "" ||
+		(upstream.Path != "" && upstream.Path != "/") || upstream.Fragment != "" {
+		log.Fatal("UPSTREAM_URL must be an HTTP(S) origin without a path or credentials")
 	}
 
 	var upstreamKey string

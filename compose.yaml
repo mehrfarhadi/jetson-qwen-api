@@ -5,7 +5,7 @@ services:
     restart: unless-stopped
     user: "${GATEWAY_UID:-65532}:${GATEWAY_GID:-65532}"
     environment:
-      UPSTREAM_URL: "${UPSTREAM_URL:-http://127.0.0.1:18080}"
+      UPSTREAM_URL: "${UPSTREAM_URL:?Set UPSTREAM_URL to the Jetson model API origin in .env}"
       UPSTREAM_KEY_FILE: "${UPSTREAM_KEY_FILE:-}"
       PUBLIC_URL: "https://${API_DOMAIN:?Set API_DOMAIN in .env}"
       ADMIN_USERNAME: "${ADMIN_USERNAME:-admin}"
