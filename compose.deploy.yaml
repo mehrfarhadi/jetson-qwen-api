@@ -1,0 +1,3 @@
+services:
+  gateway:
+    image: "${GATEWAY_IMAGE:?Set GATEWAY_IMAGE to the published gateway image}"
