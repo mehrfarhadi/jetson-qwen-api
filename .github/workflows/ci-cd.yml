@@ -101,7 +101,7 @@ jobs:
           envs: DEPLOY_PATH,GATEWAY_IMAGE
           script: |
             set -eu
-            DEPLOY_PATH="${DEPLOY_PATH:-/opt/jetson-qwen-api}"
+            DEPLOY_PATH="${DEPLOY_PATH:-/opt/qwen-api}"
             : "${GATEWAY_IMAGE:?Missing published image digest}"
             cd "$DEPLOY_PATH"
             export GATEWAY_IMAGE
