@@ -78,20 +78,67 @@ jobs:
     needs: publish
     runs-on: ubuntu-latest
     environment: production
+    permissions:
+      packages: read
     concurrency:
       group: jetson-gateway-production
       cancel-in-progress: false
     steps:
-      - name: Verify SSH host fingerprint is configured
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Transfer the published image to the deployment server
+        id: transfer
         shell: bash
         env:
+          PUBLISHED_IMAGE: ${{ needs.publish.outputs.image }}
+          DEPLOY_HOST: ${{ secrets.HOST }}
+          DEPLOY_USER: ${{ secrets.USER }}
+          DEPLOY_KEY: ${{ secrets.KEY }}
+          DEPLOY_PORT: ${{ secrets.PORT || '22' }}
           SSH_FINGERPRINT: ${{ secrets.SSH_FINGERPRINT }}
-        run: 
+        run: |
+          set -euo pipefail
+          [[ "$PUBLISHED_IMAGE" =~ ^ghcr\.io/[a-z0-9._/-]+@sha256:([a-f0-9]{64})$ ]]
+          local_image="jetson-qwen-gateway:sha-${BASH_REMATCH[1]}"
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.:-]*$ ]]
+          [[ "$DEPLOY_PORT" =~ ^[0-9]{1,5}$ ]]
+          : "${DEPLOY_USER:?Configure the USER secret}"
+          : "${DEPLOY_KEY:?Configure the KEY secret}"
+          : "${SSH_FINGERPRINT:?Configure the SSH_FINGERPRINT secret}"
+
+          umask 077
+          ssh_dir=$(mktemp -d)
+          trap 'rm -rf "$ssh_dir"' EXIT
+          printf '%s\n' "$DEPLOY_KEY" > "$ssh_dir/key"
+          ssh-keyscan -T 10 -p "$DEPLOY_PORT" "$DEPLOY_HOST" > "$ssh_dir/scanned"
+          while IFS= read -r line; do
+            fingerprint=$(printf '%s\n' "$line" | ssh-keygen -lf /dev/stdin -E sha256 | awk '{print $2}')
+            if [[ "$fingerprint" == "$SSH_FINGERPRINT" ]]; then
+              printf '%s\n' "$line" >> "$ssh_dir/known_hosts"
+            fi
+          done < "$ssh_dir/scanned"
+          if [[ ! -s "$ssh_dir/known_hosts" ]]; then
+            echo "The server did not present the host key matching SSH_FINGERPRINT." >&2
+            exit 1
+          fi
+
+          docker pull "$PUBLISHED_IMAGE"
+          docker tag "$PUBLISHED_IMAGE" "$local_image"
+          docker image save "$local_image" | gzip -1 |
+            ssh -F /dev/null -T -p "$DEPLOY_PORT" -l "$DEPLOY_USER" -i "$ssh_dir/key" \
+              -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 \
+              -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/known_hosts" \
+              "$DEPLOY_HOST" 'docker image load'
+          printf 'image=%s\n' "$local_image" >> "$GITHUB_OUTPUT"
+
       - name: Deploy published image over SSH
         uses: appleboy/ssh-action@master
         env:
           DEPLOY_PATH: ${{ vars.DEPLOY_PATH }}
-          GATEWAY_IMAGE: ${{ needs.publish.outputs.image }}
+          GATEWAY_IMAGE: ${{ steps.transfer.outputs.image }}
         with:
           host: ${{ secrets.HOST }}
           username: ${{ secrets.USER }}
@@ -102,14 +149,14 @@ jobs:
           script: |
             set -eu
             DEPLOY_PATH="${DEPLOY_PATH:-/opt/qwen_api}"
-            : "${GATEWAY_IMAGE:?Missing published image digest}"
+            : "${GATEWAY_IMAGE:?Missing transferred image tag}"
             cd "$DEPLOY_PATH"
             export GATEWAY_IMAGE
 
             compose() { docker compose -f compose.yml "$@"; }
 
             compose config --quiet
-            compose pull gateway
+            docker image inspect "$GATEWAY_IMAGE" >/dev/null
             if ! compose up -d --no-deps --force-recreate --no-build --pull never --wait --wait-timeout 90 gateway; then
               compose ps --all gateway
               compose logs --tail=80 gateway
